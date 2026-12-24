@@ -29,6 +29,32 @@ export function throwIfConverseStreamError(ev: ConverseStreamOutput): void {
   }
 }
 
+/**
+ * The error for a stop reason that ends the run without a usable answer. The
+ * other stop reasons, unknown ones included, finish the run.
+ */
+export function stopReasonError(
+  stopReason: string | undefined,
+): { message: string; code: string } | undefined {
+  if (stopReason === 'model_context_window_exceeded') {
+    return {
+      message:
+        'the response was cut off because the model reached the end of its context window (stopReason=model_context_window_exceeded)',
+      code: CONTEXT_OVERFLOW_CODE,
+    }
+  }
+  if (
+    stopReason === 'malformed_tool_use' ||
+    stopReason === 'malformed_model_output'
+  ) {
+    return {
+      message: `the model output has an invalid format (stopReason=${stopReason})`,
+      code: stopReason,
+    }
+  }
+  return undefined
+}
+
 /** Map Converse blocks to run, text, reasoning, and tool events.
  * Keep signatures and encrypted bytes separate for each contentBlockIndex.
  * End with RUN_FINISHED after trailing usage events, or with RUN_ERROR
@@ -87,10 +113,7 @@ export async function* processConverseStream(
   let usage: TokenUsage | undefined
   // Set only by `messageStop`, so `undefined` means the stream was cut off.
   let finishReason: NonNullable<AdapterYieldChunk['finishReason']> | undefined
-  // The model filled its context window before it finished (stopReason
-  // `model_context_window_exceeded`). The answer is cut off, so the run ends
-  // with a RUN_ERROR instead of a clean RUN_FINISHED.
-  let contextWindowExceeded = false
+  let stopError: ReturnType<typeof stopReasonError>
 
   // Lazily emit RUN_STARTED exactly once, before the first content event.
   function* ensureRunStarted(): Generator<AdapterYieldChunk> {
@@ -295,7 +318,7 @@ export async function* processConverseStream(
 
     if ('messageStop' in ev) {
       const stopReason: string | undefined = ev.messageStop?.stopReason
-      contextWindowExceeded = stopReason === 'model_context_window_exceeded'
+      stopError = stopReasonError(stopReason)
       // Map Converse stopReason to AG-UI's narrower finishReason vocabulary.
       finishReason =
         stopReason === 'tool_use'
@@ -352,16 +375,13 @@ export async function* processConverseStream(
   // Close any reasoning lifecycle that text never closed.
   yield* closeReasoning()
 
-  if (contextWindowExceeded) {
-    const message =
-      'The response was cut off because the model reached the end of its context window.'
+  if (stopError) {
     yield {
       type: EventType.RUN_ERROR,
       ...(model && { model }),
       timestamp: Date.now(),
-      message,
-      code: CONTEXT_OVERFLOW_CODE,
-      error: { message, code: CONTEXT_OVERFLOW_CODE },
+      ...stopError,
+      error: stopError,
       ...(usage && { usage }),
     }
     return

@@ -580,6 +580,80 @@ describe('BedrockConverseTextAdapter', () => {
     ).toBe(false)
   })
 
+  describe.each(['malformed_tool_use', 'malformed_model_output'])(
+    'structured output that stops with %s',
+    (stopReason) => {
+      const options = {
+        chatOptions: textOptions({
+          messages: [{ role: 'user', content: 'go' }],
+        }),
+        outputSchema: {
+          type: 'object' as const,
+          properties: { n: { type: 'number' as const } },
+        },
+      }
+      const usage = { promptTokens: 7, completionTokens: 11, totalTokens: 18 }
+
+      it('rejects structuredOutput instead of returning the tool input', async () => {
+        const a = new StubAdapter({ apiKey: 'k' }, 'us.amazon.nova-pro-v1:0')
+        a.nonStreamOutput = {
+          output: {
+            message: {
+              role: 'assistant',
+              content: [
+                {
+                  toolUse: {
+                    toolUseId: 's',
+                    name: 'structured_output',
+                    input: {},
+                  },
+                },
+              ],
+            },
+          },
+          stopReason,
+          usage: { inputTokens: 7, outputTokens: 11, totalTokens: 18 },
+        } as unknown as ConverseCommandOutput
+        await expect(a.structuredOutput(options)).rejects.toMatchObject({
+          code: stopReason,
+          usage,
+        })
+      })
+
+      it('ends structuredOutputStream with a RUN_ERROR', async () => {
+        const a = new StubAdapter({ apiKey: 'k' }, 'us.amazon.nova-pro-v1:0')
+        a.streamEvents = [
+          {
+            contentBlockStart: {
+              start: { toolUse: { toolUseId: 's', name: 'structured_output' } },
+              contentBlockIndex: 0,
+            },
+          },
+          {
+            contentBlockDelta: {
+              delta: { toolUse: { input: '{}' } },
+              contentBlockIndex: 0,
+            },
+          },
+          { messageStop: { stopReason } },
+          {
+            metadata: {
+              usage: { inputTokens: 7, outputTokens: 11, totalTokens: 18 },
+            },
+          },
+        ] as unknown as Array<ConverseStreamOutput>
+        const events: Array<AdapterYieldChunk> = []
+        for await (const c of a.structuredOutputStream(options)) events.push(c)
+        expect(events.at(-1)).toMatchObject({
+          type: EventType.RUN_ERROR,
+          code: stopReason,
+          usage,
+        })
+        expect(events.some((e) => e.type === EventType.CUSTOM)).toBe(false)
+      })
+    },
+  )
+
   it('folds trailing metadata usage into the structuredOutputStream RUN_FINISHED (#1278)', async () => {
     const a = new StubAdapter({ apiKey: 'k' }, 'us.amazon.nova-pro-v1:0')
     a.streamEvents = [

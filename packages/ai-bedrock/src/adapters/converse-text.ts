@@ -16,6 +16,7 @@ import {
 import { toToolConfig } from '../converse/tool-converter'
 import {
   processConverseStream,
+  stopReasonError,
   throwIfConverseStreamError,
 } from '../converse/stream-processor'
 import { buildConverseUsage } from '../converse/usage'
@@ -371,12 +372,11 @@ export class BedrockConverseTextAdapter<
           usage && { usage },
         )
       }
-      if (res.stopReason === 'model_context_window_exceeded') {
+      const stopError = stopReasonError(res.stopReason)
+      if (stopError) {
         throw Object.assign(
-          new Error(
-            `${this.name}.structuredOutput: the response was cut off because the model reached the end of its context window (stopReason=model_context_window_exceeded)`,
-          ),
-          { code: CONTEXT_OVERFLOW_CODE },
+          new Error(`${this.name}.structuredOutput: ${stopError.message}`),
+          { code: stopError.code },
           usage && { usage },
         )
       }
@@ -423,7 +423,7 @@ export class BedrockConverseTextAdapter<
     let accumulatedRaw = ''
     // Set only by `messageStop`, so `undefined` means the stream was cut off.
     let finishReason: 'stop' | 'length' | 'content_filter' | undefined
-    let contextWindowExceeded = false
+    let stopError: ReturnType<typeof stopReasonError>
     // Usage arrives on the trailing `metadata` event, after the finish signal,
     // so it is captured during iteration and folded into RUN_FINISHED below.
     let usage: TokenUsage | undefined
@@ -494,7 +494,7 @@ export class BedrockConverseTextAdapter<
 
         if ('messageStop' in ev) {
           const stopReason = ev.messageStop?.stopReason
-          contextWindowExceeded = stopReason === 'model_context_window_exceeded'
+          stopError = stopReasonError(stopReason)
           // The forced structured-output tool produces stopReason 'tool_use' on
           // success, but that's an implementation detail — a cleanly-completed
           // structured run reports 'stop', matching openai-base's contract.
@@ -539,8 +539,9 @@ export class BedrockConverseTextAdapter<
         }
       }
 
-      if (contextWindowExceeded) {
-        const message = `${this.name}.structuredOutputStream: the response was cut off because the model reached the end of its context window (stopReason=model_context_window_exceeded)`
+      if (stopError) {
+        const { code } = stopError
+        const message = `${this.name}.structuredOutputStream: ${stopError.message}`
         yield {
           type: EventType.RUN_ERROR,
           metadata: this.sourceMetadata(chatOptions.model),
@@ -548,8 +549,8 @@ export class BedrockConverseTextAdapter<
           model: chatOptions.model,
           timestamp: Date.now(),
           message,
-          code: CONTEXT_OVERFLOW_CODE,
-          error: { message, code: CONTEXT_OVERFLOW_CODE },
+          code,
+          error: { message, code },
           ...(usage && { usage }),
         }
         return

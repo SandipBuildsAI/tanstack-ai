@@ -502,6 +502,10 @@ Tools take the same metadata. To cache the tool definitions, pass `metadata: { c
 
 To read these counts, see [Token usage](../chat/stream-events#token-usage).
 
+### Malformed output
+
+Bedrock can stop a Converse run because the model wrote a tool call or an answer in an invalid format. The run then ends with `RUN_ERROR`, not with `RUN_FINISHED`. The code is the stop reason: `malformed_tool_use` or `malformed_model_output`. Structured output fails with the same codes.
+
 ### Chat Completions API
 
 Set `api: 'chat'` to use the OpenAI-compatible Chat Completions endpoint of Bedrock. It returns a `bedrock` adapter. Only open-weight models are on this endpoint.

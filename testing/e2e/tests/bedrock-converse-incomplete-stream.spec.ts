@@ -36,3 +36,21 @@ test('Bedrock Converse still finishes a complete stream', async ({
   expect(result.events).toContain('TOOL_CALL_END')
   expect(result.events.at(-1)).toBe('RUN_FINISHED')
 })
+
+test('Bedrock Converse reports a malformed tool call as RUN_ERROR', async ({
+  request,
+}) => {
+  const response = await request.post(
+    '/api/bedrock-converse-incomplete-stream?scenario=malformed',
+  )
+  expect(response.ok()).toBe(true)
+  const result = await response.json()
+  expect(result).toMatchObject({
+    text: 'partial',
+    finishCount: 0,
+    errorCount: 1,
+    errorCode: 'malformed_tool_use',
+  })
+  expect(result.events.at(-1)).toBe('RUN_ERROR')
+  expect(result.events).not.toContain('RUN_FINISHED')
+})

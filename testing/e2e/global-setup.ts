@@ -3295,14 +3295,16 @@ function bedrockConverseErrorMount(): Mountable {
  * Answers `POST /cut/model/{modelId}/converse-stream` with text and a tool call
  * whose input is not finished, then ends the body with no `messageStop`, as
  * when a proxy drops the stream. `/complete/...` closes the call and sends
- * `messageStop` too.
+ * `messageStop` too. `/malformed/...` does the same, but with the stop reason
+ * for a tool call in an invalid format.
  */
 function bedrockConverseIncompleteStreamMount(): Mountable {
   return {
     async handleRequest(req, res, pathname) {
-      const scenario = /^\/(cut|complete)\/model\/[^/]+\/converse-stream$/.exec(
-        pathname,
-      )?.[1]
+      const scenario =
+        /^\/(cut|complete|malformed)\/model\/[^/]+\/converse-stream$/.exec(
+          pathname,
+        )?.[1]
       if (req.method !== 'POST' || !scenario) return false
       res.statusCode = 200
       res.setHeader('Content-Type', 'application/vnd.amazon.eventstream')
@@ -3326,7 +3328,7 @@ function bedrockConverseIncompleteStreamMount(): Mountable {
           delta: { toolUse: { input: '{"query": "par' } },
         }),
       )
-      if (scenario === 'complete') {
+      if (scenario !== 'cut') {
         res.write(
           converseFrame('contentBlockDelta', {
             contentBlockIndex: 1,
@@ -3334,7 +3336,12 @@ function bedrockConverseIncompleteStreamMount(): Mountable {
           }),
         )
         res.write(converseFrame('contentBlockStop', { contentBlockIndex: 1 }))
-        res.write(converseFrame('messageStop', { stopReason: 'tool_use' }))
+        res.write(
+          converseFrame('messageStop', {
+            stopReason:
+              scenario === 'malformed' ? 'malformed_tool_use' : 'tool_use',
+          }),
+        )
       }
       res.end()
       return true
